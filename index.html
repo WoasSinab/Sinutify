@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sinutify — Local music library</title>
+<style>
+*{box-sizing:border-box}body{background:#101112;color:#faf9f5;font:16px/1.5 Arial,sans-serif;margin:0}main{width:min(980px,92%);margin:auto}header,footer,.row,form{display:flex;align-items:center;gap:12px}header,footer{justify-content:space-between;padding:26px 0}strong{font-size:25px;letter-spacing:-1px}strong:before{content:'≋';display:inline-grid;place-items:center;background:#c1fa78;color:#121412;border-radius:50%;width:36px;height:36px;margin-right:10px;transform:rotate(-25deg)}small,label,footer{font:12px/1.6 monospace;color:#b9bdb8}small:before{content:'● ';color:#c1fa78}
+section{position:relative;isolation:isolate;overflow:hidden;padding:clamp(24px,5vw,56px);border-radius:26px;background:#232627;border:1px solid #383b3c}
+.disc{position:absolute;z-index:-1;right:-65px;top:-76px;width:460px;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#121212 1%,#c1fa78 1.3% 12%,#91ba5d 12.2% 12.5%,#c1fa78 12.7% 22%,#161716 22.3% 23%,transparent 23.2%),repeating-radial-gradient(circle,transparent 0 2px,#ffffff20 2.5px 3px),conic-gradient(#101010,#65676a,#0c0c0c,#141415,#757875,#121212,#101010);box-shadow:0 12px 50px #0009}
+h1{font-size:clamp(42px,6vw,72px);line-height:1;letter-spacing:-.06em;margin:0 0 18px}em{font-style:normal;color:#c1fa78}p{color:#c3c6c5;max-width:405px;margin:0 0 30px}form{background:#111314;border:1px solid #555;border-radius:14px;padding:7px;margin:8px 0}input{min-width:0;flex:1;background:none;color:white;border:0;padding:14px;font:inherit}button,a{color:#c1fa78;cursor:pointer;font:bold 14px Arial;text-decoration:none;background:none;border:0;padding:12px;border-radius:9px;transition:transform .25s cubic-bezier(.2,.85,.19,1),background .25s}button:hover,a:hover{background:#ffffff15;transform:translateY(-2px)}.primary{background:#c1fa78;color:#111;padding:17px 22px}.primary:hover{background:#dafdab}button:disabled{opacity:.55;cursor:wait}label{letter-spacing:1px;color:#eee;background:#232627;padding:3px}#status{font-size:14px;color:#d4d7d2;overflow-wrap:anywhere}article{padding:24px 0;border-bottom:1px solid #343735}.row{flex-wrap:wrap}.grow{flex:1;overflow-wrap:anywhere}h2{font-size:22px;letter-spacing:-.6px}#library button{text-align:left;color:white;overflow-wrap:anywhere}footer{flex-wrap:wrap}footer a{font:inherit;padding:0} [hidden]{display:none!important}
+@media(max-width:850px){.disc{width:320px;right:-130px;top:-90px}p{max-width:70%}}
+@media(max-width:650px){.disc{width:170px;right:-64px;top:-54px}form{flex-wrap:wrap}form button.primary{width:100%}input{width:60%;padding:10px 4px}p{max-width:100%;font-size:15px}h1{font-size:38px}footer{display:block}footer a{display:block;margin-top:8px}}
+</style>
+<main><header><strong>Sinutify</strong><small>Local library</small></header>
+<section><div class="disc"></div><h1>Your music.<br><em>One link.</em></h1>
+<p>Pair a Spotify link with your own audio once. Paste it again to download a track or playlist ZIP from this browser.</p>
+<label for="link">SPOTIFY TRACK OR PLAYLIST</label>
+<form><input id="link" autocomplete="off" placeholder="https://open.spotify.com/…" required><button type="button" id="paste">Paste</button><button class="primary">Download ↓</button></form>
+<div role="status" id="status">Audio comes from your files only. Nothing is uploaded.</div></section>
+<article id="pair" hidden><div class="row"><b class="grow" id="kind"></b><a id="open" target="_blank" rel="noopener noreferrer">Open in Spotify ↗</a></div>
+<p>Select audio you have permission to use. Stored in this browser until removed or site data is cleared.</p>
+<button class="primary" id="choose">Choose files</button><input id="files" type="file" hidden accept=".mp3,.ogg,.flac,.wav,.m4a,.aac,.opus,.aiff"></article>
+<article><h2>Saved links</h2><div id="library"></div></article>
+<footer>Independent project · No Spotify affiliation<a href="https://support.spotify.com/us/article/listen-offline/" target="_blank" rel="noreferrer">Offline listening in Spotify ↗</a></footer></main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const link=$('link'), files=$('files'), library=$('library')
+const statusText=message=>$('status').textContent=message
+let pending, busy=false
+function parse(value){
+ const match=value.trim().match(/^https:\/\/open\.spotify\.com\/(?:intl-[a-zA-Z-]+\/)?(track|playlist)\/([a-zA-Z0-9]{22})\/?(?:[?#].*)?$/)
+ if(!match) throw Error('Use a full open.spotify.com track or playlist link. Open short links in Spotify first.')
+ return 'https://open.spotify.com/'+match[1]+'/'+match[2]
+}
+const database=new Promise((resolve,reject)=>{
+ const request=indexedDB.open('sinutify',1)
+ request.onupgradeneeded=()=>request.result.createObjectStore('audio')
+ request.onsuccess=()=>resolve(request.result)
+ request.onerror=()=>reject(request.error)
+})
+async function store(method,...args){
+ const db=await database
+ return new Promise((resolve,reject)=>{
+ const tx=db.transaction('audio',method==='get'||method==='getAll'?'readonly':'readwrite')
+ const request=tx.objectStore('audio')[method](...args)
+ tx.oncomplete=()=>resolve(request.result)
+ tx.onabort=()=>reject(tx.error)
+ })
+}
+function save(blob,name){
+ const anchor=document.createElement('a')
+ anchor.href=URL.createObjectURL(blob)
+ anchor.download=name
+ document.body.append(anchor)
+ anchor.click()
+ anchor.remove()
+ setTimeout(()=>URL.revokeObjectURL(anchor.href),60000)
+}
+// ZIP store mode avoids recompressing audio. Sizes are limited to classic ZIP offsets.
+const table=Uint32Array.from({length:256},(_,c)=>{
+ for(let bit=0;bit<8;bit++) c=(c>>>1)^((c&1)?0xedb88320:0)
+ return c
+})
+function fields(...values){
+ const buffer=new DataView(new ArrayBuffer(values.reduce((sum,[size])=>sum+size,0)))
+ let pos=0
+ for(const [size,n] of values){buffer['setUint'+size*8](pos,n,true);pos+=size}
+ return buffer.buffer
+}
+async function archive(list){
+ const parts=[],directory=[]
+ let offset=0,length=0
+ for(const [index,file] of list.entries()){
+ statusText('Packing '+(index+1)+' of '+list.length+'…')
+ const name=new TextEncoder().encode(String(index+1).padStart(3,'0')+' - '+file.name.replace(/[\\/:*?"<>|]/g,'_'))
+ let crc=-1
+ const reader=file.stream().getReader()
+ while(true){
+ const {done,value}=await reader.read()
+ if(done)break
+ for(let i=0;i<value.length;i++)crc=table[(crc^value[i])&255]^(crc>>>8)
+ }
+ const info=fields([2,20],[2,2048],[2,0],[2,0],[2,33],[4,~crc],[4,file.size],[4,file.size],[2,name.length],[2,0])
+ parts.push(fields([4,0x04034b50]),info,name,file)
+ directory.push(fields([4,0x02014b50],[2,20]),info,fields([2,0],[2,0],[2,0],[4,0],[4,offset]),name)
+ offset+=30+name.length+file.size
+ length+=46+name.length
+ }
+ return new Blob([...parts,...directory,fields([4,0x06054b50],[2,0],[2,0],[2,list.length],[2,list.length],[4,length],[4,offset],[2,0])],{type:'application/zip'})
+}
+async function download(record){
+ if(record.url.includes('/track/'))save(record.list[0],record.list[0].name)
+ else save(await archive(record.list),'Sinutify-'+record.url.split('/').pop()+'.zip')
+ statusText('Download requested. Check your browser’s downloads.')
+}
+async function run(action){
+ if(busy)return
+ busy=true
+ link.disabled=true
+ document.querySelectorAll('button').forEach(button=>button.disabled=true)
+ try{await action()}catch(error){statusText(error.name==='QuotaExceededError'?'Not enough browser storage. Free some space and try again.':error.message||'Storage unavailable. Allow site data and try again.')}
+ finally{busy=false;link.disabled=false;document.querySelectorAll('button').forEach(button=>button.disabled=false)}
+}
+function button(text,action){
+ const el=document.createElement('button')
+ el.textContent=text
+ el.onclick=()=>run(action)
+ return el
+}
+async function render(){
+ const records=await store('getAll')
+ library.replaceChildren()
+ if(!records.length)library.textContent='No saved links yet. Start with a Spotify link above.'
+ for(const record of records){
+ const row=document.createElement('div')
+ row.className='row'
+ const title=button(record.list[0].name+(record.list.length>1?' + '+(record.list.length-1):''),()=>{link.value=record.url;$('pair').hidden=true;statusText(record.url)})
+ title.className='grow'
+ title.title=record.url
+ row.append(title,button(record.url.includes('/track/')?'Download ↓':'ZIP ↓',()=>download(record)),button('Remove',async()=>{
+ if(!confirm('Remove this link and its local copies from Sinutify?'))return
+ await store('delete',record.url)
+ await render()
+ statusText('Link removed. Original files are unchanged.')
+ }))
+ library.append(row)
+ }
+}
+function submit(){
+ run(async()=>{
+ $('pair').hidden=true
+ const url=parse(link.value)
+ const record=await store('get',url)
+ if(record)return download(record)
+ pending=url
+ files.multiple=url.includes('/playlist/')
+ $('kind').textContent=files.multiple?'Pair playlist · select files in order':'Pair track · select one file'
+ $('choose').textContent=files.multiple?'Choose audio files':'Choose audio file'
+ $('open').href=url
+ $('pair').hidden=false
+ statusText('First use of this link. Choose your local audio below.')
+ })
+}
+link.oninput=()=>{$('pair').hidden=true}
+document.querySelector('form').onsubmit=event=>{event.preventDefault();submit()}
+$('paste').onclick=async()=>{
+ try{link.value=await navigator.clipboard.readText();submit()}
+ catch{statusText('Clipboard access unavailable. Paste into the field and press Download.');link.focus()}
+}
+$('choose').onclick=()=>{files.value='';files.click()}
+files.onchange=()=>run(async()=>{
+ const list=Array.from(files.files)
+ if(!list.length)return
+ if(list.some(f=>!f.size||!/[.](mp3|ogg|flac|wav|m4a|aac|opus|aiff)$/i.test(f.name)))throw Error('Choose non-empty audio files such as MP3, WAV or FLAC.')
+ if(list.length>10000||list.reduce((sum,f)=>sum+f.size,0)>2e9)throw Error('Choose up to 10,000 files totaling at most 2 GB.')
+ const record={url:pending,list}
+ statusText('Saving audio in this browser…')
+ await store('put',record,pending)
+ $('pair').hidden=true
+ await render()
+ await download(record)
+})
+run(render)
+</script></html>
